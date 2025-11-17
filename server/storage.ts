@@ -1,37 +1,102 @@
-import { type User, type InsertUser } from "@shared/schema";
+import { type Product, type InsertProduct } from "@shared/schema";
 import { randomUUID } from "crypto";
 
-// modify the interface with any CRUD methods
-// you might need
-
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  // Product operations
+  getAllProducts(): Promise<Product[]>;
+  getProduct(id: string): Promise<Product | undefined>;
+  createProduct(product: InsertProduct): Promise<Product>;
+  updateProduct(id: string, updates: Partial<InsertProduct>): Promise<Product | undefined>;
+  deleteProduct(id: string): Promise<boolean>;
+  subtractQuantity(id: string, quantity: number): Promise<Product | undefined>;
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+  private products: Map<string, Product>;
+  private productOrder: string[]; // Track insertion order
 
   constructor() {
-    this.users = new Map();
+    this.products = new Map();
+    this.productOrder = [];
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getAllProducts(): Promise<Product[]> {
+    // Return products in insertion order
+    return this.productOrder
+      .map((id) => this.products.get(id))
+      .filter((p): p is Product => p !== undefined);
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async getProduct(id: string): Promise<Product | undefined> {
+    return this.products.get(id);
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
+  async createProduct(insertProduct: InsertProduct): Promise<Product> {
     const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+    const product: Product = {
+      ...insertProduct,
+      id,
+      currentQuantity: insertProduct.initialQuantity,
+    };
+    this.products.set(id, product);
+    this.productOrder.push(id);
+    return product;
+  }
+
+  async updateProduct(
+    id: string,
+    updates: Partial<InsertProduct>
+  ): Promise<Product | undefined> {
+    const existing = this.products.get(id);
+    if (!existing) return undefined;
+
+    // If initialQuantity is being updated, validate it
+    if (updates.initialQuantity !== undefined) {
+      const difference = updates.initialQuantity - existing.initialQuantity;
+      const newCurrentQuantity = existing.currentQuantity + difference;
+      
+      // Prevent setting initialQuantity below what has already been sold
+      if (newCurrentQuantity < 0) {
+        throw new Error("Эхний тоо хэмжээ зарагдсан тооноос бага байж болохгүй");
+      }
+    }
+
+    const updated: Product = {
+      ...existing,
+      ...updates,
+      // If initialQuantity is updated, adjust currentQuantity by the difference
+      currentQuantity: updates.initialQuantity !== undefined
+        ? existing.currentQuantity + (updates.initialQuantity - existing.initialQuantity)
+        : existing.currentQuantity,
+    };
+
+    this.products.set(id, updated);
+    return updated;
+  }
+
+  async deleteProduct(id: string): Promise<boolean> {
+    const deleted = this.products.delete(id);
+    if (deleted) {
+      this.productOrder = this.productOrder.filter((pid) => pid !== id);
+    }
+    return deleted;
+  }
+
+  async subtractQuantity(id: string, quantity: number): Promise<Product | undefined> {
+    const product = this.products.get(id);
+    if (!product) return undefined;
+
+    if (product.currentQuantity < quantity) {
+      throw new Error("Агуулахад хүрэлцэхгүй байна");
+    }
+
+    const updated: Product = {
+      ...product,
+      currentQuantity: product.currentQuantity - quantity,
+    };
+
+    this.products.set(id, updated);
+    return updated;
   }
 }
 
